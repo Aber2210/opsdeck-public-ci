@@ -1,0 +1,54 @@
+{
+  "description": "Windows netstat -ano 端口占用 PID 解析共享向量（JS agent-service.parseNetstatPid / portHolderPid 与 Rust agent_lib::parse_netstat_pid 双端逐向量同断言）",
+  "rule": "仅接受 >=5 列的 TCP 行、第4列精确为 LISTENING（忽略大小写）、本地地址列最后一个冒号后的端口精确等于目标端口、末列 PID 为正整数且 >0；跳过 ESTABLISHED/TIME_WAIT/PID 0/非 TCP 行",
+  "vectors": [
+    {
+      "name": "track2_divergence_established_first",
+      "port": 8080,
+      "output": "  TCP    10.0.0.5:51234         10.0.0.9:8080          ESTABLISHED     4321\n  TCP    0.0.0.0:8080           0.0.0.0:0              LISTENING       9999\n",
+      "expectPid": 9999
+    },
+    {
+      "name": "time_wait_first_zero_pid",
+      "port": 8080,
+      "output": "  TCP    127.0.0.1:51234        127.0.0.1:8080         TIME_WAIT       0\n  TCP    127.0.0.1:8080         0.0.0.0:0              LISTENING       5555\n",
+      "expectPid": 5555
+    },
+    {
+      "name": "port_prefix_not_matched",
+      "port": 8080,
+      "output": "  TCP    0.0.0.0:18080          0.0.0.0:0              LISTENING       1111\n",
+      "expectPid": null
+    },
+    {
+      "name": "remote_port_only_not_matched",
+      "port": 8080,
+      "output": "  TCP    127.0.0.1:9000         10.0.0.2:8080          ESTABLISHED     2222\n",
+      "expectPid": null
+    },
+    {
+      "name": "ipv6_listening_and_zero_pid_skip",
+      "port": 8080,
+      "output": "  TCP    [::]:8080              [::]:0                 LISTENING       0\n  TCP    [::1]:8080             [::]:0                 LISTENING       6666\n",
+      "expectPid": 6666
+    },
+    {
+      "name": "non_tcp_protocol_listening_word_rejected",
+      "port": 8080,
+      "output": "  UDP    0.0.0.0:8080           0.0.0.0:0              LISTENING       777\n  TCP    0.0.0.0:8080           0.0.0.0:0              LISTENING       3333\n",
+      "expectPid": 3333
+    },
+    {
+      "name": "multiple_listening_first_positive",
+      "port": 3000,
+      "output": "  TCP    0.0.0.0:3000           0.0.0.0:0              LISTENING       3001\n  TCP    127.0.0.1:3000         0.0.0.0:0              LISTENING       3002\n",
+      "expectPid": 3001
+    },
+    {
+      "name": "empty_or_header_only",
+      "port": 8080,
+      "output": "Active Connections\n\n  Proto  Local Address          Foreign Address        State           PID\n",
+      "expectPid": null
+    }
+  ]
+}

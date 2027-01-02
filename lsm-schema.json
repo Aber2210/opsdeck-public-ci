@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OpsDeck / Local Service Manager shared configuration",
+  "description": "配置仓库 lsm-schema.json 与配置服务共用的 schema 定义；version 为应用支持版本（SUPPORTED_SCHEMA）单一来源。schemaVersion.default=1 指远端配置负载缺省版本回退值，与本文件 version=2 的支持版本号含义不同（勿混淆本地 data.json）。",
+  "version": 2,
+  "type": "object",
+  "required": [
+    "schemaVersion"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 1,
+      "description": "远端配置仓（Git/config-server）配置负载自身的 schemaVersion（用于 configApplySet 迁移与版本门禁），不是本地 data.json 的版本字段，也不等于本 schema 的支持版本号。远端负载缺省 schemaVersion 时 default=1 仅表示按旧版 1 处理并提示迁移；根级 version 字段才是本应用支持版本 SUPPORTED_SCHEMA（当前为 2）。"
+    },
+    "services": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "path"
+        ]
+      }
+    },
+    "terminals": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "profiles": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "templates": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    }
+  },
+  "additionalProperties": true,
+  "x-migration": {
+    "from": {
+      "1": "远端 schemaVersion 缺失或低于支持版本时按旧版迁移处理（缺失默认 1，预览提示迁移，应用后版本标记提升至支持版本）"
+    },
+    "newer": "远端 schemaVersion 高于本应用支持版本时 configApplySet 硬阻断返回 cf.schemaNewer，不写库、不改 configSchemaVersion"
+  }
+}

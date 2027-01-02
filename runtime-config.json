@@ -1,0 +1,84 @@
+{
+  "version": 1,
+  "endpoints": {
+    "githubApiBaseUrl": "https://api.github.com",
+    "githubWebBaseUrl": "https://github.com",
+    "ntfyDefaultBaseUrl": "https://ntfy.sh",
+    "llmDefaultEndpoint": "https://api.openai.com/v1/chat/completions",
+    "ollamaTagsUrl": "http://localhost:11434/api/tags",
+    "ollamaOpenAiBaseUrl": "http://localhost:11434/v1"
+  },
+  "update": {
+    "owner": "Aber2210",
+    "repo": "deck-compass",
+    "releaseAssetPattern": "-win[^/]*\\.zip$|portable.*\\.zip$",
+    "checksumAssetNames": [
+      "SHA256SUMS",
+      "SHA256SUMS.txt",
+      "checksums.txt"
+    ],
+    "apiTimeoutMs": 12000,
+    "downloadTimeoutMs": 300000,
+    "checksumTimeoutMs": 60000,
+    "maxRedirects": 4,
+    "autoCheckOnStart": true,
+    "autoCheckDelayMs": 15000,
+    "autoDownload": false,
+    "helperScriptRelativePath": "scripts/portable-updater.js",
+    "preserveRelativePaths": [],
+    "mockReleaseEnvVar": "LSM_UPDATE_MOCK_RELEASE"
+  },
+  "signing": {
+    "enabled": false,
+    "certificateFile": "",
+    "passwordEnv": "CSC_KEY_PASSWORD",
+    "passwordFile": "",
+    "digestAlgorithm": "sha256",
+    "rfc3161TimestampServer": ""
+  },
+  "shells": {
+    "windowsGitBash": [
+      "C:\\Program Files\\Git\\bin\\bash.exe",
+      "C:\\Program Files (x86)\\Git\\bin\\bash.exe"
+    ],
+    "windowsPowerShell": [
+      "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+    ],
+    "windowsPwsh": [
+      "C:\\Program Files\\PowerShell\\7\\pwsh.exe"
+    ],
+    "windowsCmd": [
+      "C:\\Windows\\System32\\cmd.exe"
+    ],
+    "posixBash": [
+      "/bin/bash",
+      "/usr/bin/bash"
+    ],
+    "posixZsh": [
+      "/bin/zsh",
+      "/usr/bin/zsh"
+    ],
+    "posixPwsh": [
+      "/usr/bin/pwsh",
+      "/usr/local/bin/pwsh",
+      "/opt/homebrew/bin/pwsh"
+    ],
+    "defaultWinFallbackDir": "C:\\Users\\Public",
+    "wtRelativeSubpath": "Microsoft/WindowsApps/wt.exe"
+  },
+  "uiExamples": {
+    "llmEndpoint": "https://api.openai.com/v1/chat/completions",
+    "dingtalkWebhook": "https://oapi.dingtalk.com/robot/send?access_token=...",
+    "configRepoUrl": "https://github.com/team/lsm-config.git",
+    "webdavUrl": "https://dav.example.com/lsm",
+    "pluginManifestUrl": "https://plugins.example.com/my-probe/lsm-plugin.json",
+    "marketUrl": "http://market-host:9311",
+    "marketMirrors": "http://mirror1:9311, http://mirror2:9311",
+    "configServiceUrl": "http://config-host:9310",
+    "ntfyUrl": "https://ntfy.sh",
+    "otlpUrl": "http://collector:4318",
+    "siemUrl": "http://collector:4318/v1/logs",
+    "crashEndpoint": "http://your-host:9090/crash",
+    "fedPeerUrl": "http://192.168.1.20:9929"
+  }
+}

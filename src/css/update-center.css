@@ -1,0 +1,120 @@
+/* [N169] 更新中心样式：左上 Update 胶囊 / 图1 悬停 Release Notes 卡 / 图2 详情弹窗 / 图3 进度弹窗 / 图4 spinner / 图5 ready 弹窗 */
+.brand-update { display:flex; align-items:center; flex-shrink:0; }
+.brand-update:empty { display:none; }   /* 无按钮时不产生 flex gap 空隙，品牌名位置与未升级前完全一致 */
+
+.uc-pill {
+  border:none; border-radius:999px; padding:4px 11px;
+  background:#36b873; color:#0b1f14; font-size:12px; font-weight:600; line-height:1.2;
+  cursor:pointer; white-space:nowrap; transition:filter .15s;
+}
+.uc-pill:hover { filter:brightness(1.08); }
+
+.uc-spinner-badge {
+  width:28px; height:28px; border-radius:50%; border:none; padding:0;
+  background:#46c98b; display:grid; place-items:center; cursor:pointer;
+  box-shadow:0 2px 8px rgba(70,201,139,.28);
+}
+.uc-spinner-arc {
+  width:14px; height:14px; border-radius:50%; box-sizing:border-box;
+  border:2.4px solid rgba(16,52,33,.25); border-top-color:#103421; border-right-color:#103421;
+  animation:ucSpin .8s linear infinite;
+}
+@keyframes ucSpin { to { transform:rotate(360deg); } }
+
+/* 图1 悬停 Release Notes 卡片 */
+.uc-hover-card {
+  position:fixed; z-index:220; width:min(440px, calc(100vw - 24px));
+  max-height:min(380px, calc(100vh - 100px)); overflow-y:auto;
+  background:#1e1e1e; color:#e8e8e8; border:1px solid #343434; border-radius:14px;
+  padding:18px 20px; box-shadow:0 16px 40px rgba(0,0,0,.5);
+  scrollbar-width:thin; scrollbar-color:#555 #1e1e1e;
+}
+.uc-hover-card[hidden] { display:none !important; }
+.uc-hover-title { font-size:15px; font-weight:700; color:#f3f3f3; margin-bottom:5px; }
+.uc-hover-date { font-size:13px; color:#8e8e8e; }
+.uc-hover-divider { height:1px; background:#333; margin:14px 0 16px; }
+.uc-hover-sec { margin-bottom:14px; }
+.uc-hover-sec:last-child { margin-bottom:2px; }
+.uc-hover-sec-title { margin:0 0 10px; font-size:14px; font-weight:700; color:#f2f2f2; }
+.uc-hover-list { margin:0; padding-left:20px; }
+.uc-hover-list li { font-size:13.5px; line-height:1.62; color:#d8d8d8; margin-bottom:11px; padding-left:4px; }
+.uc-hover-list li::marker { color:#6e6e6e; font-size:14px; }
+.uc-hover-empty { color:#8e8e8e; font-size:13px; }
+
+/* 图2/3/5 深色圆角弹窗 */
+.uc-modal-layer {
+  position:fixed; inset:0; z-index:200; display:grid; place-items:center;
+  background:rgba(5,7,11,.42);
+}
+.uc-modal-layer[hidden] { display:none !important; }
+.uc-dialog {
+  position:relative; width:min(620px, 92vw); box-sizing:border-box;
+  background:#1e1e1e; border:1px solid #343434; border-radius:16px;
+  padding:28px 30px 28px; color:#ececec; box-shadow:0 22px 54px rgba(0,0,0,.56);
+  animation:ucDialogIn .16s ease-out;
+}
+@keyframes ucDialogIn { from { opacity:.86; transform:translateY(4px); } }
+
+.uc-dialog-top { position:absolute; top:14px; right:18px; display:flex; align-items:center; gap:12px; }
+.uc-icon-btn {
+  background:transparent; border:none; color:#d6d6d6; font-size:24px; font-weight:300;
+  width:32px; height:32px; border-radius:8px; cursor:pointer; display:grid; place-items:center; line-height:1;
+}
+.uc-icon-btn:hover { background:#2e2e2e; color:#fff; }
+
+.uc-dialog-head { display:flex; align-items:center; gap:18px; }
+.uc-brand-tile {
+  width:56px; height:56px; border-radius:13px; background:transparent;
+  display:grid; place-items:center; flex-shrink:0;
+}
+.uc-brand-tile-img { width:56px; height:56px; display:block; border-radius:13px; }   /* [N172] 同源品牌 SVG */
+.uc-head-text { min-width:0; }
+.uc-modal-title { display:block; font-size:20px; font-weight:700; color:#f4f4f4; line-height:1.35; }
+.uc-modal-date { display:flex; align-items:center; gap:9px; margin-top:9px; color:#8e8e8e; font-size:14px; }
+.uc-cal-ico {
+  width:14px; height:14px; border:1.5px solid #8e8e8e; border-radius:3px;
+  display:inline-block; position:relative; box-sizing:border-box;
+}
+.uc-cal-ico::before { content:''; position:absolute; left:0; right:0; top:2.5px; border-top:1.5px solid #8e8e8e; }
+
+.uc-check-row { display:flex; align-items:center; gap:12px; margin:32px 0 36px; color:#dcdcdc; font-size:15px; cursor:pointer; user-select:none; }
+.uc-checkbox {
+  appearance:none; -webkit-appearance:none; width:20px; height:20px; margin:0; flex-shrink:0;
+  border:1.5px solid #4a4a4a; border-radius:5px; background:#262626; cursor:pointer; position:relative; box-sizing:border-box;
+}
+.uc-checkbox:checked { background:#36b873; border-color:#36b873; }
+.uc-checkbox:checked::after {
+  content:''; position:absolute; left:6px; top:2px; width:5px; height:10px;
+  border:solid #0b1f14; border-width:0 2.5px 2.5px 0; transform:rotate(45deg);
+}
+
+.uc-progress-head { display:flex; justify-content:space-between; align-items:center; margin:32px 0 16px; }
+.uc-progress-title { font-weight:700; font-size:15.5px; color:#f0f0f0; }
+.uc-progress-label { font-family:var(--mono, monospace); font-size:14.5px; color:#e4e4e4; }
+.uc-progress-track { height:9px; background:#3b3b3b; border-radius:99px; overflow:hidden; margin-bottom:34px; }
+.uc-progress-fill { height:100%; background:#ffffff; border-radius:99px; transition:width .18s ease; }
+.uc-progress-fill.uc-indeterminate { width:35% !important; animation:ucIndet 1.2s ease-in-out infinite; }
+@keyframes ucIndet { 0% { transform:translateX(-100%); } 100% { transform:translateX(285%); } }
+
+.uc-dialog-foot { display:flex; justify-content:flex-end; align-items:center; gap:14px; margin-top:30px; flex-wrap:wrap; }
+.uc-foot-left { display:flex; gap:12px; margin-right:auto; flex-wrap:wrap; }
+.uc-foot-right { display:flex; gap:14px; flex-wrap:wrap; }
+.uc-btn {
+  background:#2d2d2d; color:#e8e8e8; border:none; border-radius:11px;
+  padding:14px 24px; font-size:15px; font-weight:500; cursor:pointer; white-space:nowrap;
+  transition:background .15s;
+}
+.uc-btn:hover { background:#3a3a3a; }
+.uc-btn-primary { background:#f5f5f5; color:#141414; font-weight:600; }
+.uc-btn-primary:hover { background:#ffffff; }
+
+.uc-error-box {
+  margin-top:18px; padding:10px 14px; background:rgba(248,113,113,.12);
+  color:#fca5a5; border:1px solid rgba(248,113,113,.28); border-radius:8px; font-size:13px;
+}
+
+/* [N171 真实截图复核修正] 品牌行紧凑排布：防止加入 Update 胶囊后「本地服务驾驶舱」副标题挤压折行（可用宽 200px，总占约 184px） */
+.sidebar .brand { gap: 8px; padding: 4px 4px 18px; }
+.sidebar .brand-name { flex-shrink: 0; white-space: nowrap; }
+.sidebar .brand-name span { white-space: nowrap; font-size: 10px; letter-spacing: 0; }
+.brand-update { margin-left: auto; }

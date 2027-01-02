@@ -1,0 +1,110 @@
+name: E2 Release Packages & E4 Clean Windows VM
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-release-candidates:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - name: Install build/test dependencies (workspace tooling)
+        run: npm ci --no-audit --no-fund
+      - name: Build clean exported source and compile v(releaseVersion) zip + NSIS and next-patch NSIS
+        run: node scripts/build-e2-release-candidates.js e2-out e2-stage
+      - name: Upload build manifest
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2-build-manifest
+          path: e2-stage/build-e2-manifest.json
+          if-no-files-found: warn
+      - name: Upload release portable zip (releaseVersion)
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2-release-zip
+          path: e2-stage/zip/
+          if-no-files-found: error
+      - name: Upload release NSIS installer (releaseVersion)
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2-release-nsis
+          path: e2-stage/nsis/
+          if-no-files-found: error
+      - name: Upload next-patch NSIS for upgrade test
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2-upgrade-nsis
+          path: e2-stage/upgrade/
+          if-no-files-found: error
+
+  e4-nsis-clean-vm:
+    runs-on: windows-latest
+    needs: build-release-candidates
+    timeout-minutes: 40
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - name: Install lifecycle harness dependencies only (never runs source app)
+        run: npm ci --no-audit --no-fund
+      - name: Download NSIS release package under test
+        uses: actions/download-artifact@v7
+        with:
+          name: e2-release-nsis
+          path: pkgs-nsis-current
+      - name: Download next-patch NSIS upgrade package
+        uses: actions/download-artifact@v7
+        with:
+          name: e2-upgrade-nsis
+          path: pkgs-nsis-upgrade
+      - name: E4 NSIS fresh-VM install / non-HEADLESS run / upgrade / custom data dir / reset / uninstall
+        run: |
+          OLD_V=$(node -p "require('./package.json').releaseVersion")
+          NEW_V=$(node -p "require('./scripts/version-sync-lib.js').bumpVersion(require('./package.json').releaseVersion, 'patch')")
+          node scripts/e4-win-lifecycle.js --mode nsis --installer-dir pkgs-nsis-current --next-installer-dir pkgs-nsis-upgrade --old-version "$OLD_V" --new-version "$NEW_V" --work "$RUNNER_TEMP/e4-nsis-work" --report e4-nsis-report.json
+        shell: bash
+      - name: Upload E4 NSIS evidence report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e4-nsis-report
+          path: e4-nsis-report.json
+          if-no-files-found: warn
+
+  e4-portable-clean-vm:
+    runs-on: windows-latest
+    needs: build-release-candidates
+    timeout-minutes: 40
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - name: Install lifecycle harness dependencies only (never runs source app)
+        run: npm ci --no-audit --no-fund
+      - name: Download portable zip release package under test
+        uses: actions/download-artifact@v7
+        with:
+          name: e2-release-zip
+          path: pkg-zip
+      - name: E4 portable fresh-VM extract with spaces / default <exe dir>/data / custom / reset
+        run: |
+          OLD_V=$(node -p "require('./package.json').releaseVersion")
+          node scripts/e4-win-lifecycle.js --mode portable --zip-dir pkg-zip --old-version "$OLD_V" --work "$RUNNER_TEMP/e4-portable-work" --report e4-portable-report.json
+        shell: bash
+      - name: Upload E4 portable evidence report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e4-portable-report
+          path: e4-portable-report.json
+          if-no-files-found: warn
