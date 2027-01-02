@@ -1,0 +1,205 @@
+name: In-App Upgrade Clean Windows VM (E4)
+
+'on':
+  workflow_dispatch:
+    inputs:
+      useLiveGithubSource:
+        description: 'Run live private GitHub Release source in-app upgrade jobs (requires RELEASE_GH_TOKEN secret)'
+        required: false
+        type: boolean
+        default: false
+      baseVersion:
+        description: 'Base version for candidate build and in-app upgrade start (default 0.1.0; pass previous release e.g. 0.1.1 to test 0.1.1->target)'
+        required: false
+        type: string
+        default: '0.1.0'
+
+permissions:
+  contents: read
+
+jobs:
+  build-inapp-candidates:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - name: Install build dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Build base and target zip + NSIS in-app upgrade candidates
+        env:
+          INAPP_BASE_VERSION: ${{ inputs.baseVersion || '0.1.0' }}
+        run: node scripts/build-inapp-upgrade-candidates.js inapp-out inapp-stage
+      - name: Upload build manifest
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: inapp-build-manifest
+          path: inapp-stage/inapp-build-manifest.json
+          if-no-files-found: warn
+      - name: Upload base portable zip
+        uses: actions/upload-artifact@v7
+        with:
+          name: inapp-base-zip
+          path: inapp-stage/base-zip/
+          if-no-files-found: error
+      - name: Upload base NSIS installer
+        uses: actions/upload-artifact@v7
+        with:
+          name: inapp-base-nsis
+          path: inapp-stage/base-nsis/
+          if-no-files-found: error
+      - name: Upload target portable zip
+        uses: actions/upload-artifact@v7
+        with:
+          name: inapp-target-zip
+          path: inapp-stage/target-zip/
+          if-no-files-found: error
+      - name: Upload target NSIS installer
+        uses: actions/upload-artifact@v7
+        with:
+          name: inapp-target-nsis
+          path: inapp-stage/target-nsis/
+          if-no-files-found: error
+
+  inapp-portable-clean-vm:
+    if: ${{ inputs.useLiveGithubSource != true }}
+    needs: [build-inapp-candidates]
+    runs-on: windows-latest
+    timeout-minutes: 35
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - name: Install harness dependencies only
+        run: npm ci --no-audit --no-fund
+      - name: Download base portable zip
+        uses: actions/download-artifact@v7
+        with: { name: inapp-base-zip, path: pkgs/base-zip }
+      - name: Download base NSIS installer
+        uses: actions/download-artifact@v7
+        with: { name: inapp-base-nsis, path: pkgs/base-nsis }
+      - name: Download target portable zip
+        uses: actions/download-artifact@v7
+        with: { name: inapp-target-zip, path: pkgs/target-zip }
+      - name: Download target NSIS installer
+        uses: actions/download-artifact@v7
+        with: { name: inapp-target-nsis, path: pkgs/target-nsis }
+      - name: Run in-app portable upgrade on clean Windows VM (loopback mock release source)
+        shell: bash
+        run: |
+          TARGET_V=$(node -p "require('./package.json').releaseVersion")
+          node scripts/e4-inapp-upgrade.js --kind portable --base-zip-dir pkgs/base-zip --target-zip-dir pkgs/target-zip --target-nsis-dir pkgs/target-nsis --work "$GITHUB_WORKSPACE/inapp-portable-work" --report "$GITHUB_WORKSPACE/inapp-portable-report.json" --base-version "${{ inputs.baseVersion || '0.1.0' }}" --target-version "$TARGET_V"
+      - name: Upload portable in-app upgrade report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: inapp-portable-report
+          path: inapp-portable-report.json
+          if-no-files-found: ignore
+
+  inapp-nsis-clean-vm:
+    if: ${{ inputs.useLiveGithubSource != true }}
+    needs: [build-inapp-candidates]
+    runs-on: windows-latest
+    timeout-minutes: 35
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - name: Install harness dependencies only
+        run: npm ci --no-audit --no-fund
+      - name: Download base portable zip
+        uses: actions/download-artifact@v7
+        with: { name: inapp-base-zip, path: pkgs/base-zip }
+      - name: Download base NSIS installer
+        uses: actions/download-artifact@v7
+        with: { name: inapp-base-nsis, path: pkgs/base-nsis }
+      - name: Download target portable zip
+        uses: actions/download-artifact@v7
+        with: { name: inapp-target-zip, path: pkgs/target-zip }
+      - name: Download target NSIS installer
+        uses: actions/download-artifact@v7
+        with: { name: inapp-target-nsis, path: pkgs/target-nsis }
+      - name: Run in-app NSIS upgrade on clean Windows VM (loopback mock release source)
+        shell: bash
+        run: |
+          TARGET_V=$(node -p "require('./package.json').releaseVersion")
+          node scripts/e4-inapp-upgrade.js --kind nsis --base-zip-dir pkgs/base-zip --base-nsis-dir pkgs/base-nsis --target-zip-dir pkgs/target-zip --target-nsis-dir pkgs/target-nsis --work "$GITHUB_WORKSPACE/inapp-nsis-work" --report "$GITHUB_WORKSPACE/inapp-nsis-report.json" --base-version "${{ inputs.baseVersion || '0.1.0' }}" --target-version "$TARGET_V"
+      - name: Upload NSIS in-app upgrade report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: inapp-nsis-report
+          path: inapp-nsis-report.json
+          if-no-files-found: ignore
+
+  inapp-portable-live-github:
+    if: ${{ inputs.useLiveGithubSource == true }}
+    needs: [build-inapp-candidates]
+    runs-on: windows-latest
+    timeout-minutes: 40
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - name: Install harness dependencies only
+        run: npm ci --no-audit --no-fund
+      - name: Download base portable zip
+        uses: actions/download-artifact@v7
+        with: { name: inapp-base-zip, path: pkgs/base-zip }
+      - name: Download base NSIS installer
+        uses: actions/download-artifact@v7
+        with: { name: inapp-base-nsis, path: pkgs/base-nsis }
+      - name: Run in-app portable upgrade against live GitHub Release source
+        shell: bash
+        env:
+          RELEASE_GH_TOKEN: ${{ secrets.RELEASE_GH_TOKEN }}
+        run: |
+          TARGET_V=$(node -p "require('./package.json').releaseVersion")
+          node scripts/e4-inapp-upgrade.js --live-github --kind portable --base-zip-dir pkgs/base-zip --base-nsis-dir pkgs/base-nsis --work "$GITHUB_WORKSPACE/live-portable-work" --report "$GITHUB_WORKSPACE/inapp-portable-live-report.json" --base-version "${{ inputs.baseVersion || '0.1.0' }}" --target-version "$TARGET_V"
+      - name: Upload live portable in-app upgrade report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: inapp-portable-live-report
+          path: inapp-portable-live-report.json
+          if-no-files-found: ignore
+
+  inapp-nsis-live-github:
+    if: ${{ inputs.useLiveGithubSource == true }}
+    needs: [build-inapp-candidates]
+    runs-on: windows-latest
+    timeout-minutes: 40
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - name: Install harness dependencies only
+        run: npm ci --no-audit --no-fund
+      - name: Download base portable zip
+        uses: actions/download-artifact@v7
+        with: { name: inapp-base-zip, path: pkgs/base-zip }
+      - name: Download base NSIS installer
+        uses: actions/download-artifact@v7
+        with: { name: inapp-base-nsis, path: pkgs/base-nsis }
+      - name: Run in-app NSIS upgrade against live GitHub Release source
+        shell: bash
+        env:
+          RELEASE_GH_TOKEN: ${{ secrets.RELEASE_GH_TOKEN }}
+        run: |
+          TARGET_V=$(node -p "require('./package.json').releaseVersion")
+          node scripts/e4-inapp-upgrade.js --live-github --kind nsis --base-zip-dir pkgs/base-zip --base-nsis-dir pkgs/base-nsis --work "$GITHUB_WORKSPACE/live-nsis-work" --report "$GITHUB_WORKSPACE/inapp-nsis-live-report.json" --base-version "${{ inputs.baseVersion || '0.1.0' }}" --target-version "$TARGET_V"
+      - name: Upload live NSIS in-app upgrade report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: inapp-nsis-live-report
+          path: inapp-nsis-live-report.json
+          if-no-files-found: ignore

@@ -1,0 +1,278 @@
+# [N208-B7/M-P1-01 运行域与发布职责说明]
+# 1. 运行域：本工作流仅供含完整开发/测试脚本与 src-tauri/ 的 CI 快照仓（如 opsdeck-public-ci）或全量主仓运行，
+#    不在 deck-compass 导出树内运行（导出集按 N173/N201 白名单不含本工作流、release-check.js、merge-release-artifacts.js、pack-target.js 与 src-tauri/，且导出 main.js 注释已剥离）。
+# 2. 发布职责：正式对外 Release 产物链为 e2-cleanvm-lifecycle.yml + scripts/build-e2-release-candidates.js
+#    （按 releaseVersion 导出构建 zip/NSIS、SHA256SUMS/latest.yml 并经干净 Windows VM E4 实测）产出的产物，
+#    经 node scripts/gh-release.js --assets-dir <E4产物目录> --confirm 发布到 deck-compass 的 v<releaseVersion>。
+#    本工作流默认仅做 CI/干跑验证：workflow_dispatch 的 verifyOnly 默认 true；tag push 时 release 发布 job
+#    还需显式设置仓库变量 LSM_ENABLE_LEGACY_RELEASE == '1' 才运行，且发布前经 scripts/release-publish-gate.js 硬门禁校验。
+name: Build & Release (dual-runtime)
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      verifyOnly:
+        description: 'Dry-run build and cross-platform artifact verification only (never publish a GitHub Release)'
+        required: false
+        type: boolean
+        default: true
+jobs:
+  electron:
+    permissions: { contents: read }
+    env:
+      HAS_MAC_SIGNING_CERT: ${{ (secrets.MAC_CSC_LINK != '' || secrets.CSC_LINK != '') && '1' || '0' }}
+      HAS_WIN_SIGNING_CERT: ${{ (secrets.WIN_CSC_LINK != '' || secrets.CSC_LINK != '') && '1' || '0' }}
+      HAS_SIGNING_CERT: ${{ (secrets.MAC_CSC_LINK != '' || secrets.WIN_CSC_LINK != '' || secrets.CSC_LINK != '') && '1' || '0' }}
+    strategy:
+      matrix:
+        os: [windows-latest, macos-15, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - run: npm ci
+      - name: Install xvfb for Linux Electron smoke and bench
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y xvfb
+      - run: npm run dist -- --publish never
+        if: ${{ (runner.os == 'macOS' && env.HAS_MAC_SIGNING_CERT == '1') || (runner.os != 'macOS' && env.HAS_WIN_SIGNING_CERT == '1') }}
+        env:
+          CSC_LINK: ${{ (runner.os == 'macOS' && (secrets.MAC_CSC_LINK || secrets.CSC_LINK)) || (secrets.WIN_CSC_LINK || secrets.CSC_LINK) }}
+          CSC_KEY_PASSWORD: ${{ (runner.os == 'macOS' && (secrets.MAC_CSC_KEY_PASSWORD || secrets.CSC_KEY_PASSWORD)) || (secrets.WIN_CSC_KEY_PASSWORD || secrets.CSC_KEY_PASSWORD) }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      - name: Build without certificate secret (ad-hoc mac identity, no empty CSC_LINK)
+        if: ${{ (runner.os == 'macOS' && env.HAS_MAC_SIGNING_CERT != '1') || (runner.os != 'macOS' && env.HAS_WIN_SIGNING_CERT != '1') }}
+        run: npm run dist -- --publish never --config.mac.identity=-
+      - name: Verify artifacts
+        run: node scripts/verify-artifacts.js
+        env:
+          CSC_LINK: ${{ (runner.os == 'macOS' && (secrets.MAC_CSC_LINK || secrets.CSC_LINK)) || (secrets.WIN_CSC_LINK || secrets.CSC_LINK) }}
+      - name: Verify packed app.asar contents
+        run: node scripts/verify-packed.js --unpacked
+      - name: Smoke packaged binary
+        shell: bash
+        run: |
+          if [ "${{ runner.os }}" = "Linux" ]; then
+            xvfb-run -a node scripts/smoke-unpacked.js
+          else
+            node scripts/smoke-unpacked.js
+          fi
+        env:
+          ELECTRON_DISABLE_SANDBOX: '1'
+      - name: Smoke (workspace pure-function + CRUD)
+        shell: bash
+        run: |
+          if [ "${{ runner.os }}" = "Linux" ]; then
+            xvfb-run -a npx electron --no-sandbox . --smoke
+          else
+            npx electron --no-sandbox . --smoke
+          fi
+        env:
+          LSM_REPORT_DIR: ${{ github.workspace }}/.lsm-reports
+          ELECTRON_DISABLE_SANDBOX: '1'
+      - name: Unit tests (node --test)
+        run: node scripts/public-ci-unit.js
+      - name: i18n completeness gate
+        run: node scripts/i18n-check.js
+      - name: Perf budget
+        shell: bash
+        run: |
+          if [ "${{ runner.os }}" = "Linux" ]; then
+            xvfb-run -a node scripts/perf-budget.js
+          else
+            node scripts/perf-budget.js
+          fi
+        env:
+          LSM_REPORT_DIR: ${{ github.workspace }}/.lsm-reports
+          ELECTRON_DISABLE_SANDBOX: '1'
+      - name: Lint (no-undef gate, zero-warning)
+        run: npx eslint . --max-warnings 0
+      - name: API parity gate (preload ↔ main)
+        run: node scripts/parity-report.js
+      - name: Dependency security gate
+        run: node scripts/audit-deps.js
+      - uses: actions/upload-artifact@v7
+        with:
+          name: lsm-electron-${{ matrix.os }}
+          path: |
+            release/*.exe
+            release/*.dmg
+            release/*.AppImage
+            release/*.zip
+            release/*.blockmap
+            release/latest*.yml
+            release/SHA256SUMS
+  tauri:
+    strategy:
+      matrix:
+        os: [windows-latest, macos-15, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Linux deps
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev
+      - run: npm install
+      - name: Cargo build + test (compile & unit smoke, beta runtime)
+        run: npm run tauri:check
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: lsm-tauri-build-${{ matrix.os }}
+          path: src-tauri/target/debug/lsm*
+          if-no-files-found: ignore
+  tauri-matrix:
+    strategy:
+      matrix: { os: [ubuntu-latest, windows-latest, macos-15] }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux dependencies for cargo test
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev libssl-dev
+      - run: cargo test --manifest-path src-tauri/Cargo.toml
+      # cargo test 退出码即门禁；不上传数 GB 的 target/ 编译中间目录作为 artifact（避免浪费 Actions 存储与上传带宽）
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - run: npm install
+      - run: npx playwright install chromium --with-deps
+      - run: xvfb-run -a npm run e2e
+        env: { LSM_E2E: '1' }
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: lsm-e2e-traces, path: test-results, if-no-files-found: ignore }
+  scale-bench:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - run: npm install
+      - name: Scale bench (10k, budgets ×2)
+        run: xvfb-run -a npx electron --no-sandbox . --bench
+        env:
+          LSM_BENCH_N: '10000'
+          ELECTRON_DISABLE_SANDBOX: '1'
+          LSM_REPORT_DIR: ${{ github.workspace }}/.lsm-reports
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: lsm-bench-report
+          path: .lsm-reports/bench-report.json
+          if-no-files-found: ignore
+      - name: Dependency security gate
+        run: node scripts/audit-deps.js
+  calibrate:
+    needs: e2e
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { name: lsm-e2e-traces, path: samples }
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - run: node scripts/calibrate-render.js samples/render-last*.json
+        continue-on-error: true
+      - name: Commit budget
+        run: |
+          git config user.name lsm-bot && git config user.email bot@lsm.local
+          git add test/e2e/render-budget.json || true
+          git diff --cached --quiet || (git commit -m "perf: render budget calibration (CI)" && git push)
+  release:
+    if: ${{ startsWith(github.ref, 'refs/tags/') && !inputs.verifyOnly && vars.LSM_ENABLE_LEGACY_RELEASE == '1' }}
+    needs: [release-verify]
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - run: npm ci --ignore-scripts
+      - name: Release tag line gate
+        run: node scripts/release-publish-gate.js --check-tag-only
+      - run: node scripts/release-notes.js
+      - name: Smoke + release-check
+        run: npx electron . --smoke && node scripts/release-check.js
+        env:
+          GITHUB_REF: ${{ github.ref }}
+          LSM_REPORT_DIR: ${{ github.workspace }}/.lsm-reports
+      - name: Download all OS electron workflow artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: lsm-electron-*
+          path: _all-artifacts
+          merge-multiple: false
+      - name: Merge artifacts and combined SHA256SUMS + update feed check
+        run: |
+          node scripts/merge-release-artifacts.js _all-artifacts out-release
+          node scripts/update-test.js --dir out-release
+      - name: Release publish artifact gate
+        run: node scripts/release-publish-gate.js --dir out-release
+      - uses: softprops/action-gh-release@v3
+        with:
+          # 跨仓发布：默认发到对外发布仓 deck-compass 而非运行 workflow 的私有全量仓；跨仓需配置 secrets.RELEASE_GH_TOKEN（repo 权限）
+          token: ${{ secrets.RELEASE_GH_TOKEN || secrets.GITHUB_TOKEN }}
+          repository: ${{ vars.LSM_RELEASE_REPO || 'Aber2210/deck-compass' }}
+          target_commitish: ${{ vars.LSM_RELEASE_BRANCH || 'main' }}
+          body_path: CHANGELOG.md
+          files: |
+            out-release/*
+            CHANGELOG.md
+  release-verify:
+    if: ${{ startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.verifyOnly) }}
+    needs: [electron, e2e]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix: { os: [windows-latest, macos-15, ubuntu-latest] }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - run: npm install
+      - uses: actions/download-artifact@v8
+        with:
+            name: lsm-electron-${{ matrix.os }}
+            path: release
+      - name: Update-feed integrity + drill gates
+        run: |
+          node scripts/update-test.js
+          node scripts/parity-report.js && node scripts/i18n-check.js
+      - name: Install xvfb for Linux artifact smoke
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y xvfb
+      - name: Smoke on artifacts
+        shell: bash
+        run: |
+          if [ "${{ runner.os }}" = "Linux" ]; then
+            xvfb-run -a npx electron --no-sandbox . --smoke
+          else
+            npx electron --no-sandbox . --smoke
+          fi
+        env:
+          ELECTRON_DISABLE_SANDBOX: '1'
+      - name: Download all OS electron workflow artifacts for merge verification
+        if: ${{ matrix.os == 'ubuntu-latest' }}
+        uses: actions/download-artifact@v8
+        with:
+          pattern: lsm-electron-*
+          path: _all-artifacts
+          merge-multiple: false
+      - name: Merge all OS artifacts and verify combined update feeds before any publish
+        if: ${{ matrix.os == 'ubuntu-latest' }}
+        run: |
+          node scripts/merge-release-artifacts.js _all-artifacts out-release
+          node scripts/update-test.js --dir out-release

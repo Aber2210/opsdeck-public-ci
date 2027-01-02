@@ -1,0 +1,139 @@
+{
+  "name": "opsdeck",
+  "productName": "OpsDeck",
+  "version": "15.0.2",
+  "releaseVersion": "0.1.2",
+  "license": "GPL-3.0-only",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dev": "electron . --dev",
+    "smoke": "electron . --smoke",
+    "launch": "node scripts/launch.js",
+    "parity": "node scripts/parity-report.js",
+    "cfg-server": "node scripts/config-server.js",
+    "market-server": "node scripts/market-server.js",
+    "plugin-sign": "node scripts/plugin-sign.js",
+    "postinstall": "node scripts/vendor-xterm.js",
+    "pack": "electron-builder --dir",
+    "dist": "electron-builder",
+    "postdist": "node scripts/gen-update-yml.js",
+    "update-server": "node scripts/update-server.js",
+    "crash-server": "node scripts/crash-server.js",
+    "tauri": "tauri",
+    "tauri:dev": "tauri dev",
+    "tauri:build": "tauri build",
+    "tauri:check": "cd src-tauri && cargo build && cargo test",
+    "e2e": "playwright test -c test/e2e",
+    "release-check": "node scripts/release-check.js",
+    "release-notes": "node scripts/release-notes.js",
+    "migrate-parse": "node scripts/migrate-parse.js",
+    "release-drill": "node scripts/release-drill.js",
+    "update-test": "node scripts/update-test.js",
+    "audit-deps": "node scripts/audit-deps.js",
+    "plugin": "node scripts/lsm-plugin.js",
+    "bench": "electron . --bench",
+    "docs:dev": "vitepress dev docs-site",
+    "docs:build": "node scripts/gen-api-doc.js && node scripts/gen-api-dts.js && vitepress build docs-site",
+    "backport": "node scripts/backport.js",
+    "lsmctl": "node scripts/lsmctl.js",
+    "tauri-eval": "node scripts/tauri-eval.js",
+    "quorum-review": "node scripts/quorum-review.js",
+    "rotate-drill": "node scripts/rotate-drill.js",
+    "calibrate:render": "node scripts/calibrate-render.js",
+    "lint": "eslint . --max-warnings 0",
+    "verify:packed": "node scripts/verify-packed.js",
+    "test:unit": "node --test \"test/unit/**/*.test.*\"",
+    "release:gh": "node scripts/gh-release.js",
+    "icon": "electron scripts/gen-icon.js",
+    "matrix": "node scripts/check-capability-matrix.js --strict",
+    "scope:15": "node scripts/15.0-scope.js",
+    "scope:check": "node scripts/15.0-scope.js --check",
+    "perf:report": "node scripts/gen-perf-report.js",
+    "docs:check": "node scripts/gen-api-doc.js && node scripts/gen-api-dts.js && node scripts/check-docs-site.js",
+    "api:dts": "node scripts/gen-api-dts.js",
+    "crdt-prop": "node scripts/crdt-property-test.js",
+    "test:coverage": "node --test --experimental-test-coverage --test-coverage-exclude=\"test/**/*.js\" --test-coverage-exclude=\"test/**/*.mjs\" --test-coverage-exclude=\"scripts/smoke-suite.js\" \"test/unit/**/*.test.*\"",
+    "dist:zip": "node scripts/pack-target.js --target zip",
+    "dist:nsis": "node scripts/pack-target.js --target nsis",
+    "notices": "node scripts/gen-third-party-notices.js"
+  },
+  "dependencies": {
+    "@sqlite.org/sqlite-wasm": "^3.54.1-build1",
+    "electron-updater": "^6.3.9",
+    "node-forge": "^1.6.0",
+    "qrcode": "^1.5.4"
+  },
+  "optionalDependencies": {
+    "node-pty": "^1.0.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.0",
+    "@tauri-apps/cli": "^2",
+    "@xterm/addon-fit": "^0.10.0",
+    "@xterm/xterm": "^5.5.0",
+    "electron": "45.2.1",
+    "electron-builder": "^26.18.0",
+    "eslint": "^9.39.5",
+    "vite": "^6.4.6",
+    "vitepress": "^1.6.4"
+  },
+  "build": {
+    "appId": "com.opsdeck.app",
+    "artifactName": "${productName}-${version}-${os}-${arch}.${ext}",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "scripts/**/*",
+      "src/**/*",
+      "lsm-schema.json",
+      "deprecations.json",
+      "README.md",
+      "package.json",
+      "runtime-config.json",
+      "LICENSE",
+      "THIRD_PARTY_NOTICES.md"
+    ],
+    "asarUnpack": [
+      "node_modules/node-pty/**",
+      "scripts/portable-updater.js",
+      "scripts/portable-update-plan-lib.js",
+      "scripts/update-downloader-lib.js",
+      "scripts/plugin-host.js"
+    ],
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "Aber2210",
+        "repo": "deck-compass"
+      }
+    ],
+    "win": {
+      "target": [
+        "zip"
+      ],
+      "icon": "src/assets/brand/icon.ico"
+    },
+    "mac": {
+      "target": [
+        "zip"
+      ]
+    },
+    "linux": {
+      "target": "AppImage"
+    },
+    "icon": "src/assets/brand/icon-512.png"
+  },
+  "description": "OpsDeck · 本地服务驾驶舱（集中管理、一键启停、编排与监控本地开发服务；便携免安装与可选 NSIS 安装）",
+  "author": "Aber2210",
+  "overrides": {
+    "cross-spawn": "7.1.2",
+    "tar": "8.1.10",
+    "semver": "7.8.6",
+    "node-gyp": "13.2.0",
+    "vite": "$vite"
+  }
+}

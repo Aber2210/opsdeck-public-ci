@@ -1,0 +1,168 @@
+name: AV & Soak Verification (Defender Clean VM)
+
+'on':
+  workflow_dispatch:
+    inputs:
+      soakMinutes:
+        description: 'Steady-state soak minutes on windows-latest (hard-validated 0 < N <= 240 to stay inside GitHub-hosted 6h job cap)'
+        required: false
+        type: string
+        default: '60'
+
+permissions:
+  contents: read
+
+jobs:
+  defender-clean-vm:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - name: Install dependencies (for builder and Playwright driver)
+        run: npm ci --no-audit --no-fund
+      - name: Ensure and verify Windows Defender RTP active (clean disposable test VM only)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path av-reports | Out-Null
+          $s0 = Get-MpComputerStatus
+          Write-Host "Initial Defender state: AntivirusEnabled=$($s0.AntivirusEnabled) RealTimeProtectionEnabled=$($s0.RealTimeProtectionEnabled)"
+          if (-not $s0.RealTimeProtectionEnabled) {
+            try {
+              Set-MpPreference -DisableRealtimeMonitoring $false -ErrorAction Stop
+            } catch {
+              Write-Host "Set-MpPreference attempt note: $($_.Exception.Message)"
+            }
+            Start-Sleep -Seconds 5
+          }
+          $s = Get-MpComputerStatus
+          $obj = [pscustomobject]@{
+            antivirusEnabled = [bool]$s.AntivirusEnabled
+            realTimeProtectionEnabled = [bool]$s.RealTimeProtectionEnabled
+            amServiceEnabled = [bool]$s.AMServiceEnabled
+            signatureVersion = [string]$s.AntivirusSignatureVersion
+            osName = [string](Get-CimInstance Win32_OperatingSystem).Caption
+          }
+          [IO.File]::WriteAllText((Join-Path $PWD 'av-reports/defender-state.json'), ($obj | ConvertTo-Json -Depth 4), [Text.Encoding]::UTF8)
+          Write-Host ($obj | ConvertTo-Json -Compress)
+          if (-not ($s.AntivirusEnabled -eq $true -and $s.RealTimeProtectionEnabled -eq $true)) {
+            throw 'Defender real-time protection is NOT active on this clean VM (fail-closed: refusing to claim AV-active test)'
+          }
+      - name: Build current snapshot zip + NSIS candidates (existing E2 candidate builder & gates)
+        run: node scripts/build-e2-release-candidates.js av-e2-out av-e2-stage
+      - name: Defender MpCmdRun custom scan on zip, NSIS exe and unpacked portable tree
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $mp = Get-ChildItem 'C:\ProgramData\Microsoft\Windows Defender\Platform' -Directory -ErrorAction SilentlyContinue |
+            Sort-Object Name -Descending |
+            ForEach-Object { Join-Path $_.FullName 'MpCmdRun.exe' } |
+            Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $mp) { $mp = 'C:\Program Files\Windows Defender\MpCmdRun.exe' }
+          if (-not (Test-Path $mp)) { throw 'MpCmdRun.exe not found' }
+          $zip = Get-ChildItem 'av-e2-stage/zip' -Filter *.zip | Select-Object -First 1
+          $nsis = Get-ChildItem 'av-e2-stage/nsis' -Filter *.exe | Where-Object { $_.Name -notlike '*Uninstall*' } | Select-Object -First 1
+          if (-not $zip -or -not $nsis) { throw 'Expected built zip or NSIS installer missing in stage dirs' }
+          $unpacked = Join-Path $env:RUNNER_TEMP 'av-zip-unpacked'
+          if (Test-Path $unpacked) { Remove-Item $unpacked -Recurse -Force }
+          Expand-Archive -Path $zip.FullName -DestinationPath $unpacked -Force
+          $threatsBefore = @(Get-MpThreatDetection).Count
+          $results = @()
+          foreach ($t in @($zip.FullName, $nsis.FullName, $unpacked)) {
+            $beforeHash = if (Test-Path $t -PathType Leaf) { (Get-FileHash $t -Algorithm SHA256).Hash } else { '' }
+            # 临时放宽 EAP 防止 PS5.1 把 MpCmdRun 正常 stderr 文本包装成 NativeCommandError 提前中断；仍严格校验显式退出码 $rc
+            $ErrorActionPreference = 'Continue'
+            $out = (& $mp -Scan -ScanType 3 -File $t 2>&1 | Out-String)
+            $rc = $LASTEXITCODE
+            $ErrorActionPreference = 'Stop'
+            $afterHash = if (Test-Path $t -PathType Leaf) { (Get-FileHash $t -Algorithm SHA256).Hash } else { '' }
+            $results += [pscustomobject]@{ target = $t; exitCode = $rc; sha256Before = $beforeHash; sha256After = $afterHash; outputTail = $out.Substring([Math]::Max(0, $out.Length - 1500)) }
+            Write-Host "MpCmdRun scan target=$t rc=$rc"
+            if ($rc -ne 0) { Write-Host $out; throw "MpCmdRun reported failure/threat (exit code $rc) on $t" }
+            if ($beforeHash -and ($beforeHash -ne $afterHash)) { throw "File changed after Defender scan: $t" }
+          }
+          $threatsAfter = @(Get-MpThreatDetection).Count
+          $summary = [pscustomobject]@{ mpCmdRunPath = $mp; threatsBefore = $threatsBefore; threatsAfter = $threatsAfter; results = $results }
+          [IO.File]::WriteAllText((Join-Path $PWD 'av-reports/mpcmdrun-scans.json'), ($summary | ConvertTo-Json -Depth 5), [Text.Encoding]::UTF8)
+          if ($threatsAfter -ne $threatsBefore) { throw "Threat detections count changed: before=$threatsBefore after=$threatsAfter" }
+      - name: Packaged portable OpsDeck lifecycle & tree-kill probe under active Defender RTP
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Get-ChildItem (Join-Path $env:RUNNER_TEMP 'av-zip-unpacked') -Recurse -Filter OpsDeck.exe | Select-Object -First 1
+          if (-not $exe) { throw 'Unpacked OpsDeck.exe not found' }
+          $work = Join-Path $env:RUNNER_TEMP 'av-probe-work'
+          if ($work.Contains(' ')) { $work = 'D:\av-probe-work' }
+          if (Test-Path $work) { Remove-Item $work -Recurse -Force }
+          node scripts/defender-lifecycle-probe.js --exe $exe.FullName --out (Join-Path $PWD 'av-reports/defender-lifecycle-probe.json') --workdir $work
+          if ($LASTEXITCODE -ne 0) { throw "defender-lifecycle-probe failed with exit code $LASTEXITCODE" }
+      - name: Upload Defender AV verification report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: av-defender-report
+          path: av-reports/
+          if-no-files-found: warn
+
+  soak-clean-vm:
+    runs-on: windows-latest
+    timeout-minutes: 280
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - name: Validate soakMinutes within safe GitHub-hosted 6h limit
+        shell: powershell
+        env:
+          SOAK_MINUTES: ${{ inputs.soakMinutes }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $v = 0.0
+          if (-not [double]::TryParse($env:SOAK_MINUTES, [ref]$v) -or $v -le 0 -or $v -gt 240) {
+            throw "Invalid soakMinutes '$($env:SOAK_MINUTES)': must be > 0 and <= 240 minutes (GitHub-hosted hard job cap is 6 hours)"
+          }
+          Write-Host "Validated soakMinutes=$v (well below 6h platform cap)"
+          node -e "require('node:sqlite'); console.log('node:sqlite builtin available on', process.version)"
+      - name: Record Defender state on soak VM before run
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force -Path soak-reports | Out-Null
+          $s = Get-MpComputerStatus
+          $o = [pscustomobject]@{ antivirusEnabled = [bool]$s.AntivirusEnabled; realTimeProtectionEnabled = [bool]$s.RealTimeProtectionEnabled; signatureVersion = [string]$s.AntivirusSignatureVersion }
+          [IO.File]::WriteAllText((Join-Path $PWD 'soak-reports/defender-status-before.json'), ($o | ConvertTo-Json), [Text.Encoding]::UTF8)
+      - name: Run parameterized real process-stop/port-rebind/FTS soak (zero npm dependencies)
+        shell: powershell
+        env:
+          SOAK_MINUTES: ${{ inputs.soakMinutes }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = Join-Path $env:RUNNER_TEMP 'soak-clean-work'
+          if ($work.Contains(' ')) { $work = 'D:\soak-clean-work' }
+          if (Test-Path $work) { Remove-Item $work -Recurse -Force }
+          $minC = [Math]::Max(5, [int][Math]::Floor(([double]$env:SOAK_MINUTES) * 0.5))
+          node scripts/soak-harness.js --minutes $env:SOAK_MINUTES --min-cycles $minC --out (Join-Path $PWD 'soak-reports/soak-report.json') --workdir $work --label 'gh-windows-latest-clean-vm' --av-context 'GitHub-hosted windows-latest VM; no AV settings modified by job'
+          if ($LASTEXITCODE -ne 0) { throw "soak-harness failed with exit code $LASTEXITCODE" }
+      - name: Record Defender state on soak VM after run
+        if: always()
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force -Path soak-reports | Out-Null
+          $work = Join-Path $env:RUNNER_TEMP 'soak-clean-work'
+          if ($work.Contains(' ')) { $work = 'D:\soak-clean-work' }
+          Copy-Item (Join-Path $work 'soak-samples.jsonl') (Join-Path $PWD 'soak-reports/soak-samples.jsonl') -Force -ErrorAction SilentlyContinue
+          try {
+            $s = Get-MpComputerStatus
+            $o = [pscustomobject]@{ antivirusEnabled = [bool]$s.AntivirusEnabled; realTimeProtectionEnabled = [bool]$s.RealTimeProtectionEnabled; signatureVersion = [string]$s.AntivirusSignatureVersion }
+            [IO.File]::WriteAllText((Join-Path $PWD 'soak-reports/defender-status-after.json'), ($o | ConvertTo-Json), [Text.Encoding]::UTF8)
+          } catch {}
+      - name: Upload soak report and JSONL samples
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: soak-clean-vm-report
+          path: soak-reports/
+          if-no-files-found: warn
